@@ -21,7 +21,9 @@ docker compose -f compose.yaml -f compose.glitchtip.yaml --profile glitchtip up 
 
 Open `http://localhost:8092`, create the project, and set its DSN in the untracked local environment as `GLITCHTIP_DSN`. Keep the application secret and database password out of Git. To stop while preserving data, use the same Compose files and `down` without `-v`.
 
-## GKE deployment
+## GKE target deployment (gated)
+
+GKE is the target defined for this repository, but cloud rollout is disabled by default. See [Cloud Deployment Status](../cloud-deployment-status.md); preserve Bitbucket's manual staging and production steps.
 
 The official Helm chart is `glitchtip` version `9.2.0` from `https://gitlab.com/api/v4/projects/16325141/packages/helm/stable`; values are in `k8s/helm/glitchtip/`. Provision Kubernetes Secrets `glitchtip-django-secret` (`SECRET_KEY`) and `glitchtip-database-url` (`DATABASE_URL`) from Google Secret Manager through the project's approved workload identity/secret delivery path. Use a dedicated Cloud SQL PostgreSQL 18 database with backups; Cloud SQL manages the minor version. The chart's authenticated Valkey deployment is used for task/cache work.
 
@@ -34,4 +36,4 @@ The Compose overlay passes `GLITCHTIP_DSN` to backend containers when configured
 
 The React frontend and four Go services initialize GlitchTip-compatible SDKs. Browser and server DSNs are separate configuration values. Event hooks remove request, user, context, extra, breadcrumb, message, and transaction payloads and redact exception text; trace sampling is disabled.
 
-The Bitbucket deployment installs chart 9.2.0 and app 7.0.0, but requires preprovisioned database, Django, Valkey, and client DSN secrets. The GKE hostname is a placeholder and ingress is disabled. A synthetic event, retention, backup, and alerting checks are required before declaring rollout complete.
+If explicitly enabled and manually approved, the Bitbucket deployment installs chart 9.2.0 and app 7.0.0, but requires preprovisioned database, Django, Valkey, and client DSN secrets. The GKE hostname is a placeholder and ingress is disabled. A synthetic event, retention, backup, and alerting checks are required before declaring rollout complete. No GKE rollout has been verified in this audit.

@@ -129,9 +129,8 @@ flowchart TD
 2. **Missing ConfigMap & Gatekeeper Parameter Bug**:
    - `k8s/minikube/services/hotel-services.yaml` mounts an undefined `hotel-postgres-init` ConfigMap.
    - `devsecops/policies/gatekeeper/constraints/security-constraints.yaml` passes `parameters.trusted_registries` instead of `parameters.registries`, causing Gatekeeper to block all pods.
-3. **Missing Production AWS Terraform**:
-   - Only `terraform/environments/local-minikube/` exists; AWS EKS, VPC, RDS, ElastiCache, MSK, ECR, KMS, and IAM/IRSA modules are absent.
-4. **CI/CD Soft-Fails & Commented-Out CD**:
-   - `.github/workflows/ci-devsecops.yml` uses `|| true` on TFLint and Conftest and sets `go-version: "1.23.x"` instead of `1.26`.
-   - `.github/workflows/cd-aws.yml` has its build, Cosign, and EKS deployment steps commented out.
+3. **Cloud deployment is gated (GCP target)**:
+   - GCP Terraform is present under `terraform/environments/gcp/`, and Bitbucket defines an opt-in GKE/GAR deployment. Cloud rollout is disabled unless `ENABLE_GCP_DEPLOY=true`; static pipeline validation does not prove infrastructure is provisioned.
+4. **CI/CD configuration drift (historical audit finding)**:
+   - Findings above describe an older repository snapshot. The current authoritative delivery path is `bitbucket-pipelines.yml`; re-check current pipeline behavior before treating historical issues as open.
    - Legacy test artifacts (`devsecops/testing/newman/microservices.postman_collection.json`, `devsecops/testing/k6/load-test.js`, `scripts/bootstrap-keycloak.ps1`) reference foreign `microservices-architecture` endpoints.

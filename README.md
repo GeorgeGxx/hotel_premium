@@ -12,6 +12,8 @@
 
 `hotel_premium` is a production-grade, cloud-native luxury hospitality management platform engineered with **Domain-Driven Design (DDD)**, **Hexagonal / Clean Architecture**, **Event-Driven Architecture (EDA)** via Apache Kafka 8.3.2 (KRaft), **Zero-Trust Security** (Kong v3.9.4 + Keycloak 26.8.1 OIDC + Istio 1.31.2 STRICT mTLS + HashiCorp Vault v2.2.0 PKI CA & ESO), **Helm 4.3.1 Server-Side Apply**, and a full **LGTM Observability & FinOps Mesh** (Loki 3.7.8, Grafana 13.2.3, Tempo 3.0.5, Prometheus v3.14.0, Alloy v1.21.0, and OpenCost v2.5.32).
 
+> **Cloud status:** GCP/GKE is the target architecture; Bitbucket cloud deployment is disabled unless `ENABLE_GCP_DEPLOY=true`. Staging and production retain manual approval. Local Docker Compose/Minikube and CI validation remain available. This is repository configuration, not evidence of deployed GCP resources. See [Cloud Deployment Status](docs/cloud-deployment-status.md).
+
 ---
 
 ## 📐 Enterprise Architecture Blueprint (`docs/Diagrams.drawio`)
@@ -28,7 +30,7 @@ The complete visual architecture is maintained in **[`docs/Diagrams.drawio`](doc
 | **6** | `6. Cloudflare Edge & Tunnels` | Self-healing localhost port-forward supervisor (`127.0.0.1`) paired with Cloudflare Anycast HTTP/2 Quick Tunnels (`*.trycloudflare.com`) and Bitbucket Pipelines verification. |
 | **7** | `7. 6-Gate Shift-Left DevSecOps` | Blocking pre-flight pipeline: Gitleaks 8.30.1, Semgrep SAST, TFLint 0.64.0, Trivy 0.76.0, Conftest 0.71.1 (205/205 Rego tests), and Sigstore Cosign v3.1.3 bundle verification. |
 | **8** | `8. LGTM Observability & FinOps` | W3C `traceparent` correlation across Alloy 1.21.0, Tempo 3.0.5, Loki 3.7.8, Prometheus v3.14.0, Grafana 13.2.3, OpenCost v2.5.32, and 7-day Prometheus FinOps right-sizing. |
-| **9** | `9. GCP Production Cloud (GKE)` | Multi-zone Terraform 1.16.6 topology on GKE Autopilot, Cloud SQL PostgreSQL 18, Memorystore Redis, Managed Kafka, Cloud Armor, and Workload Identity. |
+| **9** | `9. GCP Target Cloud (GKE)` | Proposed GKE topology from Terraform, Cloud SQL PostgreSQL 18, Memorystore Redis, managed Kafka integration, Cloud Armor, and Workload Identity; cloud deployment is gated and not asserted as live. |
 | **10** | `10. SRE Chaos, DDoS & BCDR` | GiST concurrency & idempotency chaos suite, edge anti-DDoS burst tester, Kafka outbox network partition drill, and PostgreSQL 18 PitR backup/restore verification. |
 | **11** | `11. Platform CLI Lifecycle` | 9-stage full `up` bootstrap and `<30s` 6-stage `start`/`resume` fast-recovery workflow in `platform-minikube.ps1`. |
 | **12** | `12. Data Model & ERD` | Physical PostgreSQL 18 schema (`rooms`, `stays` with `btree_gist`, `stay_outbox_events`, `billing_charges`, `audit_logs`) and Redis 8.8.1 keyspace design. |
@@ -46,7 +48,7 @@ The complete visual architecture is maintained in **[`docs/Diagrams.drawio`](doc
 | **Identity & Secrets** | Keycloak IAM + HashiCorp Vault + ESO | `26.8.1` + `v2.2.0` | OIDC/OAuth2 JWT roles, Vault KV-v2, K8s Auth Engine, Vault PKI CA for Istio `cacerts`, ExternalSecrets |
 | **Persistence & Cache** | PostgreSQL + Redis + Redis Exporter | `18-alpine` + `8.8.1` + `v1.94.0` | `btree_gist` anti-overlap constraint, Transactional Outbox, `singleflight` cache, atomic `SetNX` locks |
 | **Event Streaming** | Apache Kafka (KRaft) + KEDA | `8.3.2` + `v2.21.0` | ZooKeeper-less event streaming (`hotel.stays.lifecycle.v1` + `.dlq`), consumer-lag driven autoscaling |
-| **Observability & FinOps** | Grafana / Tempo / Loki / Alloy / Prometheus / OpenCost | `13.2.3` / `3.0.5` / `3.7.8` / `1.21.0` / `v3.14.0` / `v2.5.32` | Full LGTM correlation (Traces ↔ Logs ↔ Metrics), SRE alerting rules, AWS FinOps & 7-day right-sizing |
+| **Observability & FinOps** | Grafana / Tempo / Loki / Alloy / Prometheus / OpenCost | `13.2.3` / `3.0.5` / `3.7.8` / `1.21.0` / `v3.14.0` / `v2.5.32` | Full LGTM correlation (Traces ↔ Logs ↔ Metrics), SRE alerting rules, GCP FinOps & 7-day right-sizing |
 | **Orchestration & IaC** | Minikube / K8s / Helm / Terraform | `1.39.0` / `1.37.0` / `4.3.1` / `1.16.6` | Helm 4 Server-Side Apply (`--server-side --wait=watcher`), multi-env values (`dev`, `staging`, `prod`) |
 | **Shift-Left DevSecOps** | Gitleaks / Semgrep / TFLint / Trivy / Conftest / Cosign | `8.30.1` / `1.x` / `0.64.0` / `0.76.0` / `0.71.1` / `v3.1.3` | 6 mandatory security gates, OPA Gatekeeper `v3.23.0`, CycloneDX SBOMs, ECDSA P-256 Sigstore bundles |
 
@@ -109,7 +111,7 @@ The entire platform lifecycle—from 6-Gate Shift-Left security verification and
 # Run deep LGTM observability & OpenAPI Swagger diagnostics:
 .\platform-minikube.ps1 diagnose
 
-# Run GCP FinOps cost estimation & Prometheus 7-day CPU/Memory right-sizing:
+# Run local GCP-profile FinOps estimation & Prometheus 7-day CPU/Memory right-sizing:
 .\platform-minikube.ps1 cost
 .\platform-minikube.ps1 finops-rightsize
 ```
@@ -122,11 +124,12 @@ The entire platform lifecycle—from 6-Gate Shift-Left security verification and
 - **[`docs/Diagrams.drawio`](docs/Diagrams.drawio)** — 12-tab visual architecture blueprint (open in Draw.io / diagrams.net or VS Code Draw.io extension).
 - **Architecture Deep-Dives (`docs/architecture/`)**:
   - [`current-state.md`](docs/architecture/current-state.md) — Current baseline architecture and verified runtime metrics.
+  - [`cloud-deployment-status.md`](docs/cloud-deployment-status.md) — GCP target, current opt-in gates, and reactivation criteria.
   - [`target-state.md`](docs/architecture/target-state.md) — Cloud-native target state across Minikube and GCP GKE.
-  - [`architecture-decisions.md`](docs/architecture/architecture-decisions.md) — Architectural Decision Records (ADRs 001–010).
+  - [`architecture-decisions.md`](docs/architecture/architecture-decisions.md) — Architectural Decision Records and provider history.
   - [`technical-debt.md`](docs/architecture/technical-debt.md) — Remediated technical debt register and ongoing roadmap.
 - **Development, Deployment, Security & Operations**:
   - [`docs/development/local-development.md`](docs/development/local-development.md) — Local development with Go 1.26, Node 22, Docker Compose, and `platform-minikube.ps1`.
-  - [`docs/deployment/deployment-strategy.md`](docs/deployment/deployment-strategy.md) — Helm 4.3.1 Server-Side Apply, Istio progressive canary delivery, and Bitbucket Pipelines CI/CD (GCP/GKE).
+  - [`docs/deployment/deployment-strategy.md`](docs/deployment/deployment-strategy.md) — Helm 4.3.1 Server-Side Apply, Istio progressive canary delivery, and gated Bitbucket CI/CD (GCP/GKE target).
   - [`docs/security/security-assessment.md`](docs/security/security-assessment.md) — STRIDE threat model, 6-Gate Shift-Left DevSecOps, Vault PKI CA, and Cosign supply-chain security.
   - [`docs/operations/runbooks.md`](docs/operations/runbooks.md) — Production & Minikube SRE runbooks, chaos drills, FinOps right-sizing, and BCDR procedures.

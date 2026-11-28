@@ -1,18 +1,20 @@
 # Target State Architecture — `hotel_premium`
 
+> **Provider and rollout status:** GCP/GKE is the target defined by the repository's Terraform and Bitbucket pipeline. Cloud deployment is disabled unless `ENABLE_GCP_DEPLOY=true`; this target topology is not a claim of live infrastructure. See [Cloud Deployment Status](../cloud-deployment-status.md). AWS-only text in older architecture notes is superseded.
+
 ## 1. Architectural Vision
 
-The target state of `hotel_premium` is a cloud-native, zero-trust, observable, and production-ready hospitality platform running on **Amazon EKS** (production) and **Minikube / Docker Compose** (local development), adhering strictly to Domain-Driven Design (DDD), Clean Architecture, and DevSecOps automation.
+The target state of `hotel_premium` is a cloud-native, zero-trust, observable hospitality platform running on **Google Kubernetes Engine (GKE)** (cloud target) and **Minikube / Docker Compose** (local development), adhering strictly to Domain-Driven Design (DDD), Clean Architecture, and DevSecOps automation. GKE deployment remains gated and is not asserted as live.
 
 ### Non-Negotiable Stack Constraints
-- **Cloud & IaC**: AWS only (Amazon EKS, Amazon RDS PostgreSQL, Amazon ElastiCache Redis, Amazon MSK Kafka, Amazon ECR, AWS KMS, IAM Roles for Service Accounts / OIDC), provisioned via modular **Terraform** and packaged via **Helm**.
+- **Cloud & IaC**: GCP (GKE, Cloud SQL for PostgreSQL, Memorystore, the configured managed Kafka integration, Artifact Registry, Cloud KMS, and Workload Identity), defined in modular **Terraform** and packaged via **Helm**. Cloud resources require an approved plan/apply and are not implied to exist.
 - **Backend**: **Go 1.26**, **Gin v1.12.0**, **GORM v1.31.2** (`gorm.io/driver/postgres v1.6.3`), native Go concurrency (`goroutines`, `channels`, `context`, `sync.WaitGroup`, `singleflight`).
 - **Frontend**: **React 19** + **TypeScript 5.7** + **Tailwind CSS v4** with strict type safety, WCAG accessibility, real backend API integration, idempotency keys, and billing/folio management.
 - **API Gateway & Service Mesh Separation**:
   - **Kong Gateway v3.9.4** (North-South): Edge entry point, routing, rate limiting, CORS, security headers, correlation IDs, header sanitization, and OIDC/JWT integration.
   - **Istio 1.31.2 + Kiali v2.33.0** (East-West): Workload identity (SPIFFE), `PeerAuthentication` with `STRICT` mTLS, `DestinationRule` with `ISTIO_MUTUAL` and outlier detection, and least-privilege `AuthorizationPolicy`.
 - **Observability Pipeline**: **Grafana Alloy** (`:3300` / `:4317`) as the unified telemetry collector forwarding distributed traces to **Grafana Tempo** (`:3200`), structured JSON logs to **Grafana Loki** (`:3100`), and metrics to **Prometheus** (`:9090`), visualized in **Grafana** (`:3000`) and **Kiali** (`:20001`).
-- **CI/CD**: **GitHub Actions** with zero soft-fails (`|| true` / `continue-on-error` removed), AWS OIDC authentication, Gitleaks, Semgrep, Trivy, TFLint, Conftest/OPA, CycloneDX SBOM generation, and Cosign image signing/verification by immutable `@sha256` digest.
+- **CI/CD**: **Bitbucket Pipelines** for tests, security/IaC/policy checks, immutable image/SBOM build, and gated GCP delivery. `ENABLE_GCP_DEPLOY` must be true for cloud auth and deployment; staging/production retain manual approval.
 
 ---
 
@@ -20,12 +22,12 @@ The target state of `hotel_premium` is a cloud-native, zero-trust, observable, a
 
 ```mermaid
 flowchart TB
-    subgraph AWS["AWS Cloud (VPC Multi-AZ)"]
+    subgraph GCP["GCP target (private VPC; deployment gated)"]
         subgraph PublicSubnets["Public Subnets"]
-            NLB["AWS NLB / Ingress"]
+            NLB["External HTTPS Load Balancer / Cloud Armor"]
         end
 
-        subgraph PrivateAppSubnets["Private Application Subnets (Amazon EKS)"]
+        subgraph PrivateAppSubnets["Private application subnets (GKE Autopilot)"]
             Kong["Kong Gateway v3.9.4 (North-South API Gateway)"]
 
             subgraph IstioMesh["Istio Service Mesh (STRICT mTLS + AuthorizationPolicy)"]
@@ -53,9 +55,9 @@ flowchart TB
         end
 
         subgraph PrivateDataSubnets["Private Data Subnets (KMS Encrypted)"]
-            RDS[("Amazon RDS PostgreSQL 18 (Multi-AZ + btree_gist)")]
-            ElastiCache[("Amazon ElastiCache Redis (TLS + Auth)")]
-            MSK[["Amazon MSK Kafka (KRaft + TLS)"]]
+            RDS[("Cloud SQL PostgreSQL 18 (btree_gist)")]
+            ElastiCache[("Memorystore for Redis (TLS + Auth)")]
+            MSK[["Managed Kafka integration (TLS)"]]
         end
     end
 

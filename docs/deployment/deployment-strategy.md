@@ -1,71 +1,43 @@
 # Deployment Strategy & Promotion Pipeline — `hotel_premium`
 
-## 1. Environment Promotion Model
+> **Status:** GCP/GKE is the target in this repository. Bitbucket cloud publishing/deployment is disabled unless `ENABLE_GCP_DEPLOY=true`. Staging and production retain manual approval. Terraform in this pipeline is offline format/validation, not cloud apply. See [Cloud Deployment Status](../cloud-deployment-status.md).
 
-`hotel_premium` follows a strict build-once, promote-by-digest pipeline across three environments:
+## 1. Environment profiles
 
-| Environment | Target Runtime | Helm Values File | Replicas & Scaling | Database & Messaging |
-| :--- | :--- | :--- | :--- | :--- |
-| **Local / Dev** | Docker Compose / Minikube (`dev` namespace) | `values-dev.yaml` | 1 replica per service, HPA min 1 / max 3 | Local PostgreSQL 18, Redis 8.8.1, Kafka 8.3.2 containers |
-| **Staging** | Amazon EKS (`hotel-staging` namespace) | `values-staging.yaml` | 2 replicas per service, HPA min 2 / max 5, PDB `minAvailable: 1` | Amazon RDS PostgreSQL (Single-AZ), ElastiCache Redis, Amazon MSK |
-| **Production** | Amazon EKS (`hotel-prod` namespace) | `values-prod.yaml` | 3 replicas per service, HPA min 3 / max 10, PDB `minAvailable: 2`, topology spread across 3 AZs | Amazon RDS PostgreSQL (Multi-AZ + KMS), ElastiCache Redis (Multi-AZ), Amazon MSK (3-AZ) |
+| Profile | Intended runtime | Helm values | Current status |
+|---|---|---|---|
+| Local / dev | Docker Compose or Minikube | `values-dev.yaml` | Available for local development and validation. |
+| Staging | GKE target | `values-staging.yaml` | Not deployed by default; manual Bitbucket step plus explicit GCP opt-in. |
+| Production | GKE target | `values-prod.yaml` | Not deployed by default; manual Bitbucket step plus explicit GCP opt-in and cloud-owner approval. |
 
----
+Cloud database, cache, Kafka, registry, and ingress resources must be verified from the GCP Terraform plan and account. Values files describe configuration; they do not prove resources exist or service-level targets have been measured.
 
-## 2. CI/CD Pipeline Architecture (GitHub Actions)
+## 2. CI and gated delivery
+
+The current pipeline is `bitbucket-pipelines.yml`:
 
 ```mermaid
 flowchart LR
-    Commit["Git Push / PR"] --> SecretScan["Gitleaks + Semgrep SAST"]
-    SecretScan --> IaCGate["Terraform fmt/validate + TFLint + Conftest OPA"]
-    IaCGate --> AppTest["Go 1.26 Race Tests + React/TS Vitest & Build"]
-    AppTest --> BuildImg["Build 5 Service Images (georgegxx/hotel-*:1.0.0)"]
-    BuildImg --> TrivySBOM["Trivy Image Scan (CRITICAL/HIGH Block) + CycloneDX SBOM"]
-    TrivySBOM --> CosignSign["Push to ECR & Cosign Keyless OIDC Sign (@sha256)"]
-    CosignSign --> DeployEKS["Verify Cosign Signature -> Helm Upgrade --atomic on EKS"]
+    PR[Pull request] --> Tests[Unit tests and frontend build]
+    Tests --> Security[SAST, secret, IaC and image checks]
+    Security --> Policy[Helm and policy validation]
+    Policy --> Terraform[Offline GCP Terraform validation]
+    Main[master pipeline] --> Build[Build local candidate images and SBOM]
+    Build --> Gate{ENABLE_GCP_DEPLOY=true?}
+    Gate -->|No| Stop[Exit before GCP authentication]
+    Gate -->|Yes| Manual[Manual staging or production step]
+    Manual --> Deploy[GKE and GAR deployment]
+    Deploy --> QA[Optional configured post-deploy QA]
 ```
 
-### Mandatory Quality & Security Gates
-1. **Zero Soft-Fails**: No security or quality step uses `|| true` or `continue-on-error: true`.
-2. **AWS OIDC Authentication**: GitHub Actions authenticates to AWS via short-lived OIDC tokens (`aws-actions/configure-aws-credentials@v4`) using IAM role `github-actions-eks-deployer` — zero static AWS keys stored in GitHub Secrets.
-3. **Immutable Image Verification**: Every microservice image (`hotel-room-service`, `hotel-stay-service`, `hotel-billing-service`, `hotel-notification-worker`, `hotel-frontend`) is scanned by Trivy, cataloged with a CycloneDX SBOM, signed by Cosign, and verified with `cosign verify` prior to `helm upgrade --install --atomic`.
+The default is fail-closed: the deploy step exits before GCP authentication unless `ENABLE_GCP_DEPLOY=true`. If enabled for an approved change, it additionally requires the GCP service-account key and project/cluster configuration. Staging and production pipeline steps are manual. Keep both controls in place.
 
----
+## 3. Rollout and rollback
 
-## 3. Zero-Downtime Rollout & Automated Rollback
+For an authorized future GKE rollout, first confirm the exact GCP project, cluster, region, namespace, and Terraform state. Verify image provenance/digest and render the selected Helm values; inspect the diff and migration compatibility before the manual step is approved. Use Helm `--atomic --wait` in the pipeline for deployment recovery and verify service health and business workflows before promotion.
 
-### 3.1 Rolling Update Strategy
-All stateless deployments in `k8s/helm/hotel-premium` use:
-```yaml
-strategy:
-  type: RollingUpdate
-  rollingUpdate:
-    maxSurge: 1
-    maxUnavailable: 0
-```
-Combined with:
-- **Readiness Probes** (`/api/v1/health` for Go services, `/` for Nginx frontend) so Kubernetes and Istio Envoy sidecars only route traffic after database/cache connections are warm.
-- **Graceful Shutdown**: Every Go microservice traps `SIGINT`/`SIGTERM` (`signal.Notify`) and drains in-flight HTTP requests and Kafka consumers within a 10-second `context.WithTimeout` window.
-- **PodDisruptionBudgets (PDB)**: Guarantees at least `minAvailable: 1` (staging) or `minAvailable: 2` (production) pods remain available during voluntary node drains or EKS cluster upgrades.
+Do not present GKE rollback commands as routine operations until a rollout exists in the target cluster. For local Minikube releases, use the local Helm/rollback commands in the operations runbook.
 
-### 3.2 Helm 4.3.1 Server-Side Apply & Rollback Procedure
-- **Helm 4 Server-Side Apply (`--server-side --wait=watcher`)**: Local Minikube (`.\platform-minikube.ps1 helm`) and EKS deployments leverage Helm `v4.3.1` with Kubernetes Server-Side Apply (`--server-side --force-conflicts`) and the event-driven `--wait=watcher` engine for deterministic field ownership and fast readiness tracking.
-- **Istio Progressive Canary Delivery (`.\platform-minikube.ps1 canary`)**: Traffic between stable (`v1`) and canary (`v2`) subsets is dynamically shifted via Istio `VirtualService` and `DestinationRule` weights:
-  ```powershell
-  .\platform-minikube.ps1 canary -Action weight -ServiceName room-service -V1Weight 90 -V2Weight 10
-  .\platform-minikube.ps1 canary -Action promote -ServiceName room-service
-  ```
-- **Automated & Manual Emergency Rollback**:
-  ```powershell
-  .\platform-minikube.ps1 rollback -ServiceName room-service -Revision 1
-  # Or directly via Helm 4.3.1:
-  helm history hotel-premium -n hotel-prod
-  helm rollback hotel-premium <PREVIOUS_REVISION> -n hotel-prod --wait=watcher
-  ```
+## 4. Data migration
 
----
-
-## 4. Database Migration Strategy
-
-- All SQL migrations in `backend/migrations/` (`000000_create_keycloak_db.sql` through `000004_create_audit_logs.sql`) are written to be **idempotent and backward-compatible** (`CREATE TABLE IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS`, `ON CONFLICT DO NOTHING`).
-- Destructive schema changes (dropping columns or renaming tables) follow the **Expand-and-Contract** pattern across two releases so active pods during a rolling update never encounter missing columns.
+Database changes must be backward compatible across the rolling upgrade. Use an expand-and-contract migration, verify the GCP Cloud SQL maintenance/backup configuration in the approved plan, and define a tested restore point before enabling a production release.

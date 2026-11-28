@@ -98,7 +98,7 @@ helm template hotel-premium k8s/helm/hotel-premium -f k8s/helm/hotel-premium/val
 
 # Validate Terraform configurations
 terraform -chdir=terraform/environments/local-minikube fmt -check
-terraform -chdir=terraform/environments/aws fmt -check
+terraform -chdir=terraform/environments/gcp fmt -check
 ```
 
 ---

@@ -1,6 +1,6 @@
 # Operational Runbooks & Incident Response — `hotel_premium`
 
-This document provides step-by-step operational procedures for SREs and platform engineers operating `hotel_premium` in Docker Compose, Minikube, and Amazon EKS.
+This document provides operational procedures for SREs and platform engineers using `hotel_premium` in Docker Compose and Minikube, plus guarded procedures for the GCP/GKE target. GKE deployment is disabled by default and must not be inferred as live; see [Cloud Deployment Status](../cloud-deployment-status.md).
 
 ---
 
