@@ -16,13 +16,32 @@ $env:GLITCHTIP_SECRET_KEY = '<generated random secret>'
 docker compose -f compose.yaml -f compose.glitchtip.yaml --profile glitchtip up -d glitchtip
 ```
 
-Open `http://localhost:8092`, create a project, then place the project's backend DSN in the ignored local `.env` as `GLITCHTIP_BACKEND_DSN` and its browser DSN as `VITE_GLITCHTIP_DSN`. The Compose overlay maps the backend value to `SENTRY_DSN` for the Go services and builds the frontend with its browser DSN. Blank values keep reporting disabled. Use synthetic events to check ingestion.
+Open `http://localhost:8092`, create a project, then place its backend DSN in the ignored local `.env` as `GLITCHTIP_BACKEND_DSN` and browser DSN as `VITE_GLITCHTIP_DSN`. Compose maps the backend value to `SENTRY_DSN`; the frontend reads the browser DSN from a runtime-generated config file, so changing it does not rebuild the image. Blank values keep reporting disabled. Use synthetic events to check ingestion.
+
+After changing those `.env` values, recreate only the reporting workloads to apply them without rebuilding:
+
+```powershell
+docker compose -f compose.yaml -f compose.glitchtip.yaml up -d --force-recreate hotel-room-service hotel-stay-service hotel-billing-service hotel-notification-worker hotel-frontend
+```
 
 The PostgreSQL 18 volume layout is for a new data directory and does not migrate PostgreSQL 16 data. Preserve the named volume when stopping; back up events before deleting it.
 
 ## Minikube
 
-`k8s/helm/glitchtip/values-minikube.yaml` contains local overrides for the official chart but expects `glitchtip-django-secret` (`SECRET_KEY`) and `glitchtip-database-url` (`DATABASE_URL`) to exist. The repository does not currently include a Minikube GlitchTip PostgreSQL provisioner or installer. Provision a local PostgreSQL 15+ service and those secrets before installing chart 9.2.0; port-forward the GlitchTip service to `localhost:8092`. A DSN for server workloads must use a cluster-reachable GlitchTip address, while the browser DSN must use the forwarded host URL. Store each DSN in the correct local environment or namespace Secret; do not commit it.
+After Hotel Premium is up in Minikube, use the unified CLI to create local secrets, provision isolated PostgreSQL 18 storage, and install the pinned chart:
+
+```powershell
+.\platform-minikube.ps1 glitchtip -Action install
+kubectl port-forward -n glitchtip svc/glitchtip-web 8092:80
+```
+
+Create the first user and project at `http://localhost:8092`. Then configure the backend DSN to use the in-cluster service name and the browser DSN to use the forwarded URL:
+
+```powershell
+.\platform-minikube.ps1 glitchtip -Action configure -BackendDsn '<cluster-reachable DSN>' -BrowserDsn '<browser-reachable DSN>'
+```
+
+The CLI preserves generated Django/database credentials across reruns and writes DSNs to the app namespace Secret. The Hotel frontend serves a runtime config file, so DSN changes do not require rebuilding its image. Use `-Action status` to inspect GlitchTip; its PostgreSQL data persists in a dedicated 2 GiB PVC.
 
 ## GKE target deployment (gated)
 

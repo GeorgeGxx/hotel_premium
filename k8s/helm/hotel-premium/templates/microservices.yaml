@@ -112,6 +112,12 @@ data:
         gzip_proxied expired no-cache no-store private auth;
         gzip_types text/plain text/css text/xml text/javascript application/x-javascript application/xml application/javascript application/json image/svg+xml;
 
+        location = /glitchtip-config.js {
+            alias /tmp/glitchtip-config.js;
+            default_type application/javascript;
+            add_header Cache-Control "no-store" always;
+        }
+
         add_header X-Frame-Options "SAMEORIGIN" always;
         add_header X-Content-Type-Options "nosniff" always;
         add_header Referrer-Policy "strict-origin-when-cross-origin" always;
@@ -228,6 +234,17 @@ spec:
                   name: glitchtip-client-dsn
                   key: SENTRY_DSN
                   optional: true
+            {{- else }}
+            - name: GLITCHTIP_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: glitchtip-client-dsn
+                  key: GLITCHTIP_DSN
+                  optional: true
+            - name: APP_ENV
+              value: {{ $.Values.global.environment | quote }}
+            - name: APP_RELEASE
+              value: {{ $.Values.global.imageTag | quote }}
             - name: DB_PASSWORD
               valueFrom:
                 secretKeyRef:
@@ -424,4 +441,13 @@ spec:
           port: 8083
         - protocol: TCP
           port: 8084
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: glitchtip
+      ports:
+        - protocol: TCP
+          port: 80
+        - protocol: TCP
+          port: 8000
 {{- end }}

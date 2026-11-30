@@ -21,7 +21,7 @@ param(
         "vault", "keycloak", "urls", "tunnel", "tunnels", "forward", "cloudflare",
         "helm", "cost", "finops", "finops-rightsize", "secrets", "bcdr", "dr",
         "contract", "performance", "dast", "simulate", "e2e", "journey",
-        "ddos", "chaos", "chaos-drills", "diagnose", "dashboards",
+        "ddos", "chaos", "chaos-drills", "diagnose", "dashboards", "glitchtip",
         "plan", "apply", "unlock", "set-tag", "graph", "diagrams", "sync-diagrams", "help"
     )]
     [string]$Command = "help",
@@ -48,6 +48,9 @@ param(
 
     # Sub-action for cloudflare, canary, or diagnose
     [string]$Action = "",
+    [string]$ApplicationNamespace = "dev",
+    [string]$BackendDsn = "",
+    [string]$BrowserDsn = "",
 
     # Vault Advanced Operations
     [ValidateSet("", "status", "k8s-auth", "istio-pki", "seed")]
@@ -1792,7 +1795,93 @@ function Stop-AutomatedTunnels {
 # ==============================================================================
 # MAIN COMMAND DISPATCHER
 # ==============================================================================
+function Invoke-GlitchTip {
+    if ($Platform -ne "minikube") { throw "GlitchTip local actions are available only with -Platform minikube." }
+    $namespace = "glitchtip"
+    $glitchtipAction = if ($Action) { $Action } else { "install" }
+
+    if ($glitchtipAction -eq "status") {
+        & helm status glitchtip -n $namespace
+        & kubectl get statefulset,pods,svc,pvc -n $namespace
+        return
+    }
+    if ($glitchtipAction -eq "configure") {
+        if ([string]::IsNullOrWhiteSpace($BackendDsn) -or [string]::IsNullOrWhiteSpace($BrowserDsn)) {
+            throw "Provide both -BackendDsn and -BrowserDsn from the GlitchTip project settings."
+        }
+        & kubectl get namespace $ApplicationNamespace 1>$null 2>$null
+        if ($LASTEXITCODE -ne 0) { throw "Application namespace '$ApplicationNamespace' does not exist. Deploy the application first." }
+        $payload = [ordered]@{
+            apiVersion = "v1"; kind = "Secret"
+            metadata = @{ name = "glitchtip-client-dsn"; namespace = $ApplicationNamespace }
+            type = "Opaque"; stringData = @{ SENTRY_DSN = $BackendDsn; GLITCHTIP_DSN = $BrowserDsn }
+        } | ConvertTo-Json -Depth 8 -Compress
+        $payload | & kubectl apply -f - | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "Could not apply the GlitchTip DSN Secret." }
+        & kubectl rollout restart deployment -n $ApplicationNamespace -l app.kubernetes.io/part-of=hotel-premium
+        if ($LASTEXITCODE -ne 0) { throw "Could not restart Hotel Premium workloads." }
+        Show-Success "GlitchTip DSNs configured in namespace '$ApplicationNamespace'."
+        return
+    }
+    if ($glitchtipAction -ne "install") { throw "Use -Action install, configure, or status with -Command glitchtip." }
+
+    foreach ($tool in @("kubectl", "helm")) {
+        if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { throw "Required CLI '$tool' was not found in PATH." }
+    }
+    & kubectl create namespace $namespace --dry-run=client -o yaml | & kubectl apply -f - | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Could not ensure namespace '$namespace'." }
+
+    function Get-GlitchTipSecretValue([string]$Name, [string]$Key) {
+        $encoded = & kubectl get secret $Name -n $namespace -o "jsonpath={.data.$Key}" 2>$null
+        if ($LASTEXITCODE -ne 0 -or -not $encoded) { return $null }
+        return [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([string]$encoded))
+    }
+    function Set-GlitchTipSecret([string]$Name, [hashtable]$Data) {
+        $manifest = [ordered]@{
+            apiVersion = "v1"; kind = "Secret"
+            metadata = @{ name = $Name; namespace = $namespace }
+            type = "Opaque"; stringData = $Data
+        } | ConvertTo-Json -Depth 8 -Compress
+        $manifest | & kubectl apply -f - | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "Could not apply Kubernetes Secret '$Name'." }
+    }
+    function New-GlitchTipCredential([int]$ByteCount) {
+        $bytes = [byte[]]::new($ByteCount)
+        $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+        try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
+        return [Convert]::ToBase64String($bytes).TrimEnd("=").Replace("+", "A").Replace("/", "B")
+    }
+    $djangoKey = Get-GlitchTipSecretValue "glitchtip-django-secret" "SECRET_KEY"
+    if (-not $djangoKey) {
+        $djangoKey = New-GlitchTipCredential 64
+        Set-GlitchTipSecret "glitchtip-django-secret" @{ SECRET_KEY = $djangoKey }
+    }
+    $databasePassword = Get-GlitchTipSecretValue "glitchtip-postgres-auth" "POSTGRES_PASSWORD"
+    if (-not $databasePassword) {
+        $databasePassword = New-GlitchTipCredential 36
+        Set-GlitchTipSecret "glitchtip-postgres-auth" @{ POSTGRES_PASSWORD = $databasePassword }
+    }
+    Set-GlitchTipSecret "glitchtip-database-url" @{ DATABASE_URL = "postgresql://glitchtip:$databasePassword@glitchtip-db.glitchtip.svc.cluster.local:5432/glitchtip" }
+
+    & kubectl apply -f (Join-Path $infraDir "glitchtip-postgres.yaml")
+    if ($LASTEXITCODE -ne 0) { throw "Could not apply local GlitchTip PostgreSQL resources." }
+    & kubectl rollout status statefulset/glitchtip-db -n $namespace --timeout=180s
+    if ($LASTEXITCODE -ne 0) { throw "GlitchTip PostgreSQL did not become ready." }
+    & helm repo add glitchtip https://gitlab.com/api/v4/projects/16325141/packages/helm/stable --force-update
+    if ($LASTEXITCODE -ne 0) { throw "Could not configure the official GlitchTip Helm repository." }
+    & helm repo update glitchtip
+    if ($LASTEXITCODE -ne 0) { throw "Could not update the GlitchTip Helm repository." }
+    & helm upgrade --install glitchtip glitchtip/glitchtip --version 9.2.0 --namespace $namespace --values (Join-Path $PSScriptRoot "k8s\helm\glitchtip\values-minikube.yaml") --wait --timeout 10m
+    if ($LASTEXITCODE -ne 0) { throw "GlitchTip Helm deployment failed." }
+    Show-Success "GlitchTip is ready. Port-forward with: kubectl port-forward -n glitchtip svc/glitchtip-web 8092:80"
+    Write-Host "Create the first user/project, then run: .\platform-minikube.ps1 glitchtip -Action configure -BackendDsn <dsn> -BrowserDsn <dsn>"
+}
+
 switch ($Command) {
+    "glitchtip" {
+        Invoke-GlitchTip
+    }
+
     { $_ -in @("up", "bootstrap") } {
         Invoke-MinikubeBootstrap -BuildImages:$Build -DeployWithHelm:$EnableHelm -EnableIstioMesh:$EnableIstio -BypassScans:$SkipScans -CpuCount $Cpus -RamMb $MemoryMb -DiskBudget $DiskSize
     }
@@ -2084,6 +2173,8 @@ switch ($Command) {
     "help" {
         Show-Banner "Hotel Premium Unified DevSecOps & SRE Platform CLI Quick Reference"
         Write-Host "Usage: .\platform-minikube.ps1 <Command> [Options]`n" -ForegroundColor Yellow
+        Write-Host "  .\platform-minikube.ps1 glitchtip -Action <install|configure|status>  Manage local GlitchTip and DSNs"
+        Write-Host "      Configure: add -BackendDsn <dsn> -BrowserDsn <dsn> [-ApplicationNamespace dev]"
 
         Write-Host "================================================================================" -ForegroundColor DarkGray
         Write-Host " 1. CLUSTER LIFECYCLE & PLATFORM BOOTSTRAP" -ForegroundColor Cyan

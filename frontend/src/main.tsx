@@ -4,10 +4,18 @@ import * as Sentry from '@sentry/react';
 import './index.css';
 import App from './App';
 
+declare global {
+  interface Window {
+    __GLITCHTIP_DSN__?: string;
+    __APP_ENV__?: string;
+    __APP_RELEASE__?: string;
+  }
+}
+
 Sentry.init({
-  dsn: import.meta.env.VITE_GLITCHTIP_DSN || undefined,
-  environment: import.meta.env.MODE,
-  release: import.meta.env.VITE_APP_RELEASE || 'unknown',
+  dsn: window.__GLITCHTIP_DSN__ || import.meta.env.VITE_GLITCHTIP_DSN || undefined,
+  environment: window.__APP_ENV__ || import.meta.env.MODE,
+  release: window.__APP_RELEASE__ || import.meta.env.VITE_APP_RELEASE || 'unknown',
   maxBreadcrumbs: 0,
   tracesSampleRate: 0,
   beforeSend(event) {

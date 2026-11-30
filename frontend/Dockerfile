@@ -30,6 +30,11 @@ RUN rm -rf /usr/share/nginx/html/*
 # Copy compiled static assets from builder
 COPY --from=builder /app/dist /usr/share/nginx/html
 
+# Render browser monitoring configuration at container start so changing a
+# DSN does not require rebuilding the static frontend image.
+COPY glitchtip-config.template.js /etc/nginx/templates/glitchtip-config.js.template
+ENV NGINX_ENVSUBST_OUTPUT_DIR=/tmp
+
 # Copy optimized nginx configuration
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 

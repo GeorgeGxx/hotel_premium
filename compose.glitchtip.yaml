@@ -58,8 +58,11 @@ services:
   hotel-frontend:
     build:
       args:
-        VITE_GLITCHTIP_DSN: ${VITE_GLITCHTIP_DSN:-}
         VITE_APP_RELEASE: ${APP_RELEASE:-local}
+    environment:
+      GLITCHTIP_DSN: ${VITE_GLITCHTIP_DSN:-}
+      APP_ENV: ${APP_ENV:-development}
+      APP_RELEASE: ${APP_RELEASE:-local}
 
 volumes:
   glitchtip_pgdata:
