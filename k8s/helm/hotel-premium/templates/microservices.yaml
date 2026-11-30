@@ -222,6 +222,12 @@ spec:
               value: {{ $envVal | quote }}
             {{- end }}
             {{- if ne $svc.name "hotel-frontend" }}
+            - name: SENTRY_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: glitchtip-client-dsn
+                  key: SENTRY_DSN
+                  optional: true
             - name: DB_PASSWORD
               valueFrom:
                 secretKeyRef:

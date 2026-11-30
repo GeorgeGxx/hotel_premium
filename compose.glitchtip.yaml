@@ -25,9 +25,13 @@ services:
     environment:
       DATABASE_URL: postgresql://glitchtip:${GLITCHTIP_DB_PASSWORD:?Set GLITCHTIP_DB_PASSWORD in your shell or local env file}@glitchtip-db:5432/glitchtip
       SECRET_KEY: ${GLITCHTIP_SECRET_KEY:?Set GLITCHTIP_SECRET_KEY in your shell or local env file}
+      VALKEY_URL: ""
       GLITCHTIP_DOMAIN: ${GLITCHTIP_DOMAIN:-http://localhost:8092}
       GLITCHTIP_RETENTION_DAYS: ${GLITCHTIP_RETENTION_DAYS:-30}
       ENABLE_ORGANIZATION_CREATION: "false"
+      ENABLE_USER_REGISTRATION: "false"
+      GLITCHTIP_ENABLE_UPTIME: "false"
+      GLITCHTIP_ENABLE_LOGS: "false"
       DEFAULT_FROM_EMAIL: ${GLITCHTIP_DEFAULT_FROM_EMAIL:-glitchtip@localhost}
     ports:
       - "127.0.0.1:${GLITCHTIP_PORT:-8092}:8000"
