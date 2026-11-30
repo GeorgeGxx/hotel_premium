@@ -1178,7 +1178,7 @@ function Invoke-LocalPerformanceChecks {
         & k6 run --env "TARGET_URL=$target" $scriptPath
     } elseif (Get-Command docker -ErrorAction SilentlyContinue) {
         $containerTarget = ConvertTo-DockerReachableUrl -Url $target
-        & docker run --rm -i --mount "type=bind,source=$root,target=/workspace,readonly" grafana/k6:latest run --env "TARGET_URL=$containerTarget" /workspace/devsecops/testing/k6/load-test.js
+        & docker run --rm -i --mount "type=bind,source=$root,target=/workspace,readonly" grafana/k6:1.8.3 run --env "TARGET_URL=$containerTarget" /workspace/devsecops/testing/k6/load-test.js
     } else {
         throw "Neither k6 CLI nor Docker is available to run performance checks."
     }

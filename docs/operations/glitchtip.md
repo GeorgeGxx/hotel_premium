@@ -26,6 +26,8 @@ docker compose -f compose.yaml -f compose.glitchtip.yaml up -d --force-recreate 
 
 The PostgreSQL 18 volume layout is for a new data directory and does not migrate PostgreSQL 16 data. Preserve the named volume when stopping; back up events before deleting it.
 
+Compose publishes the hotel database and Redis only on loopback. Application containers continue to use their internal Compose network.
+
 ## Minikube
 
 After Hotel Premium is up in Minikube, use the unified CLI to create local secrets, provision isolated PostgreSQL 18 storage, and install the pinned chart:
